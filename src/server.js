@@ -671,6 +671,32 @@ export async function forwardRequest(req, res, body, accountManager, upstream, r
       }
       return;
     }
+    // Tell "nothing can serve right now" apart from "nothing can serve until you
+    // re-login". `error` is reserved for a genuine auth rejection on refresh
+    // (400/401/403), so an all-errored fleet means every refresh token is dead.
+    // Waiting cannot fix that, and a 429 "retry in Ns" puts Claude Code into a
+    // retry loop that can never succeed — and, with holdSeconds set, parks the
+    // request for the whole budget first. Answer as an auth error and name the
+    // accounts to re-login, before the hold and inline-retry paths below.
+    const selectable = accountManager.accounts.filter(a => !a.disabled);
+    const authBlocked = selectable.filter(a => a.status === 'error');
+    if (selectable.length > 0 && authBlocked.length === selectable.length) {
+      ctx.status = 401;
+      ctx.account = '(needs re-login)';
+      if (!res.headersSent) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          type: 'error',
+          error: {
+            type: 'authentication_error',
+            message: `All ${selectable.length} account(s) need re-authentication — their refresh tokens were `
+              + `rejected: ${authBlocked.map(a => a.name).join(', ')}. Run \`teamclaude login\` for each.`,
+          },
+        }));
+      }
+      return;
+    }
+
     ctx.status = 429;
     ctx.account = '(none available)';
     const status = accountManager.getStatus();
@@ -708,7 +734,13 @@ export async function forwardRequest(req, res, body, accountManager, upstream, r
       type: 'error',
       error: {
         type: 'rate_limit_error',
-        message: `All ${accountManager.accounts.length} accounts exhausted. Retry in ${retryAfter}s.`,
+        // Some accounts exhausted, some dead on auth: waiting brings back only the
+        // former, so name the latter or the operator waits for a recovery that
+        // needs a re-login to happen at all.
+        message: `All ${accountManager.accounts.length} accounts exhausted. Retry in ${retryAfter}s.`
+          + (authBlocked.length
+            ? ` (${authBlocked.length} account(s) also need re-login: ${authBlocked.map(a => a.name).join(', ')})`
+            : ''),
       },
     }));
     return;
