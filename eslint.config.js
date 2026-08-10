@@ -7,6 +7,7 @@ export default [
         console: 'readonly',
         process: 'readonly',
         setTimeout: 'readonly',
+        clearTimeout: 'readonly',
         clearInterval: 'readonly',
         setInterval: 'readonly',
         setImmediate: 'readonly',
@@ -15,6 +16,8 @@ export default [
         Buffer: 'readonly',
         TextDecoder: 'readonly',
         fetch: 'readonly',
+        AbortController: 'readonly',
+        AbortSignal: 'readonly',
       },
     },
     rules: {
